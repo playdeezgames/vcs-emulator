@@ -395,6 +395,16 @@ demo_cartridge :: proc(t: ^testing.T) {
 	run(c, 50)
 	run(twin, 50)
 	testing.expect(t, c.frame == twin.frame && c.cpu == twin.cpu)
+
+	// So is a State, put into a machine that has only just been switched on with the same cartridge.
+	fresh := new(Console)
+	defer free(fresh)
+	cart_load(&fresh.cart, c.cart.rom[:c.cart.size])
+	power_on(fresh)
+	load_state(fresh, save_state(c))
+	fresh.input = c.input
+	for m in ([]^Console{c, fresh}) {run_lines(m, 262 * 50)}
+	testing.expect(t, c.frame == fresh.frame && save_state(c) == save_state(fresh))
 }
 
 // Cosmic Ark's stars: a motion value changed during the move misses its stop, and the missile then gets an extra

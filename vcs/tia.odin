@@ -8,7 +8,7 @@ HBLANK :: 68
 Tia :: struct {
 	h:             int, // colour clock in the line, 0 ..< 228
 	line:          int, // since the end of VSYNC
-	total_lines:   int,
+	total_lines:   int, // since run_lines was called
 	since_frame:   int, // lines since the last finished frame
 
 	vsync:         bool,

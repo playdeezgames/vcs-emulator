@@ -77,7 +77,7 @@
   Built in Odin and WebAssembly by Claude, an AI agent (Claude Code), at the author's direction.<br>
   <a href="https://thegrumpygamedev.itch.io/">itch.io</a> &middot; <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
 </footer>
-<script src="odin.js?v=98a7a874c2"></script>
+<script src="odin.js?v=020d74c6ce"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 // Same order as vcs.Mapper.
@@ -153,6 +153,42 @@ function describe() {
   say(`${name}: ${MAPPERS[vcs.platform_mapper()]}, ${vcs.platform_region() ? "PAL" : "NTSC"}`);
 }
 
+// A game's own page names its cartridge in SAVE, and the machine is then kept in localStorage and carries on after a
+// reload. The emulator's page keeps nothing. Pages on one site share one localStorage, so the key names the game; a
+// state fits only the cartridge it came from, so `rom` is that file's hash.
+const SAVE = null;
+let keeping = false, unsaved = false, kept = 0, resuming = false;
+function keep() {
+  if (!keeping || !unsaved || failed) return; // unsaved: a tab that has not run must not write over one that has
+  vcs.platform_save();
+  const state = new Uint8Array(mem.memory.buffer, vcs.platform_state_ptr(), vcs.platform_state_size());
+  try { localStorage.setItem(SAVE.key, SAVE.rom + ":" + btoa(String.fromCharCode(...state))); unsaved = false; }
+  catch {} // storage is full or turned off: play on without it
+}
+function restore() {
+  keeping = true;
+  try {
+    const [rom, text] = (localStorage.getItem(SAVE.key) ?? "").split(":");
+    if (rom !== SAVE.rom) return;
+    const state = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    if (state.length !== vcs.platform_state_size()) return;
+    new Uint8Array(mem.memory.buffer, vcs.platform_state_ptr(), state.length).set(state);
+    if (!vcs.platform_restore()) return;
+  } catch (e) { console.warn("no saved game:", e); vcs.platform_power(); return; }
+  draw();
+  setPaused(true);
+  resuming = true;
+  say("Paused where you left off. Press a game key, or tap the picture, to carry on.");
+}
+// The press that wakes a restored game does nothing else.
+function carryOn() {
+  if (!resuming) return false;
+  setPaused(false);
+  return true;
+}
+addEventListener("pagehide", keep);
+document.addEventListener("visibilitychange", () => { if (document.hidden) keep(); });
+
 function insert(bytes, label) {
   const max = 512 * 1024;
   if (bytes.length <= max) new Uint8Array(mem.memory.buffer, vcs.platform_rom_buffer(), max).set(bytes);
@@ -168,7 +204,7 @@ function insert(bytes, label) {
 async function openFile(file) {
   if (!file || !vcs) return;
   $("mapper").value = "0"; // a choice made for the last cartridge does not carry over
-  try { insert(new Uint8Array(await file.arrayBuffer()), file.name); }
+  try { if (insert(new Uint8Array(await file.arrayBuffer()), file.name)) keeping = false; } // not the game SAVE names
   catch (e) { say(`Could not read ${file.name}.`, true); }
 }
 $("file").addEventListener("change", (e) => { openFile(e.target.files[0]); e.target.value = ""; e.target.blur(); });
@@ -188,7 +224,10 @@ const pressed = { select: 0, reset: 0 }; // frame time until which a clicked swi
 const toggles = { bw: false, left: false, right: false };
 
 function toggle(id) { toggles[id] = !toggles[id]; $(id).setAttribute("aria-pressed", toggles[id]); }
-function setPaused(on) { paused = on; $("paused").hidden = !on; $("pause").setAttribute("aria-pressed", on); }
+function setPaused(on) {
+  if (resuming) { resuming = false; say(""); }
+  paused = on; $("paused").hidden = !on; $("pause").setAttribute("aria-pressed", on);
+}
 function setMuted(on) { muted = on; $("mute").setAttribute("aria-pressed", on); if (volume) volume.gain.value = on ? 0 : 0.5; }
 function fullScreen() { if (document.fullscreenElement) document.exitFullscreen(); else $("tv").requestFullscreen?.().catch(() => {}); }
 const flick = (id) => { pressed[id] = performance.now() + 150; }; // long enough for a program to notice
@@ -199,7 +238,7 @@ addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === "SELECT") return;
   const code = e.code || (e.key.length === 1 ? (e.key === " " ? "Space" : /\d/.test(e.key) ? "Digit" + e.key : "Key" + e.key.toUpperCase()) : e.key);
   if (code === "Space" && ["BUTTON", "INPUT", "SUMMARY"].includes(e.target.tagName)) return; // it presses the button
-  if (KEYS[code] || code === "Digit1" || code === "Digit2") { held.add(code); e.preventDefault(); unlockAudio(); }
+  if (KEYS[code] || code === "Digit1" || code === "Digit2") { if (!carryOn()) held.add(code); e.preventDefault(); unlockAudio(); }
   else if (PRESS[code] && !e.repeat) { PRESS[code](); e.preventDefault(); }
 });
 addEventListener("keyup", (e) => {
@@ -214,7 +253,10 @@ for (const id of ["bw", "left", "right"]) $(id).onclick = () => toggle(id);
 $("pause").onclick = () => setPaused(!paused);
 $("mute").onclick = () => setMuted(!muted);
 $("full").onclick = fullScreen;
-$("power").onclick = () => { vcs?.platform_power(); failed = false; setPaused(false); describe(); };
+$("power").onclick = () => {
+  if (keeping && !confirm("Start over? The saved game will be lost.")) return;
+  vcs?.platform_power(); unsaved = true; failed = false; setPaused(false); describe(); keep();
+};
 $("blend").onclick = () => $("blend").setAttribute("aria-pressed", $("blend").getAttribute("aria-pressed") !== "true");
 // After a mouse click the keys should go back to the machine, not press the button again.
 addEventListener("click", (e) => { if (e.detail > 0 && e.target.tagName === "BUTTON") e.target.blur(); });
@@ -230,7 +272,7 @@ $("tv").addEventListener("pointermove", (e) => {
   const box = $("tv").getBoundingClientRect();
   turn = 1 - Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
 });
-$("tv").addEventListener("pointerdown", (e) => { if (paddles()) { mouseFire = true; e.preventDefault(); } });
+$("tv").addEventListener("pointerdown", (e) => { if (carryOn()) return; if (paddles()) { mouseFire = true; e.preventDefault(); } });
 addEventListener("pointerup", () => { mouseFire = false; });
 addEventListener("pointercancel", () => { mouseFire = false; });
 
@@ -249,13 +291,13 @@ function aim(e) {
   $("nub").style.transform = `translate(${x * far}px, ${y * far}px)`;
 }
 const capture = (e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} e.preventDefault(); };
-$("pad").addEventListener("pointerdown", (e) => { capture(e); aim(e); });
+$("pad").addEventListener("pointerdown", (e) => { capture(e); carryOn(); aim(e); });
 $("pad").addEventListener("pointermove", (e) => { if (e.buttons) aim(e); });
 for (const kind of ["pointerup", "pointercancel"]) {
   $("pad").addEventListener(kind, () => { touchBits &= FIRE; $("nub").style.transform = ""; });
   $("fire").addEventListener(kind, () => { touchBits &= ~FIRE; });
 }
-$("fire").addEventListener("pointerdown", (e) => { capture(e); touchBits |= FIRE; });
+$("fire").addEventListener("pointerdown", (e) => { capture(e); if (!carryOn()) touchBits |= FIRE; });
 
 function readInput(now, dt) {
   const joy = [touchBits, 0];
@@ -288,9 +330,12 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.1, (now - before) / 1000));
   before = now;
+  if (resuming && [...(navigator.getGamepads?.() ?? [])].some((p) => p?.buttons.some((b) => b.pressed))) carryOn();
   if (paused) return;
   readInput(now, dt);
   if (vcs.platform_run(dt, $("blend").getAttribute("aria-pressed") === "true")) draw();
+  unsaved = true;
+  if (now - kept > 5000) { kept = now; keep(); }
   const count = vcs.platform_take_audio();
   if (speaker && audio.state === "running" && count) {
     speaker.postMessage({ rate: vcs.platform_audio_rate(), samples: new Float32Array(mem.memory.buffer, vcs.platform_audio_ptr(), count).slice() });
@@ -301,7 +346,7 @@ function frame(now) {
   }
 }
 
-odin.runWasm("vcs.wasm?v=98a7a874c2", null, {}, mem).then(() => {
+odin.runWasm("vcs.wasm?v=020d74c6ce", null, {}, mem).then(() => {
   vcs = mem.exports;
   describe();
   requestAnimationFrame((now) => { before = now; frame(now); });

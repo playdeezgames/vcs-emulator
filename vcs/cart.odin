@@ -24,11 +24,16 @@ Cart :: struct {
 	size:      int,
 	mapper:    Mapper,
 	superchip: bool, // Atari's extra 128 bytes of RAM (F8, F6, F4)
-	ram:       [2048]u8,
-	bank:      int,
-	slice:     [3]int,
-	ram_bank:  int,
-	watch:     bool, // FE: the next byte on the bus picks the bank
+	using live: Cart_Live,
+}
+
+// The part that changes while a game runs.
+Cart_Live :: struct {
+	ram:      [2048]u8,
+	bank:     int,
+	slice:    [3]int,
+	ram_bank: int,
+	watch:    bool, // FE: the next byte on the bus picks the bank
 }
 
 // False when the size is not a cartridge this can run.

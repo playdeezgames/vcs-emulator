@@ -54,10 +54,33 @@ power_on :: proc(c: ^Console) {
 	cpu_reset(c)
 }
 
+// The machine without its cartridge's ROM, its picture or its sound: small enough to keep between visits. It only
+// fits the cartridge it was saved from. Raise STATE_VERSION when a field in it changes, so old ones are refused.
+STATE_VERSION :: 1
+
+State :: struct {
+	cpu:      Cpu,
+	tia:      Tia,
+	riot:     Riot,
+	cart:     Cart_Live,
+	data_bus: u8,
+	cycles:   u64,
+}
+
+save_state :: proc(c: ^Console) -> State {
+	return {c.cpu, c.tia, c.riot, c.cart.live, c.data_bus, c.cycles}
+}
+
+// The cartridge must be in already.
+load_state :: proc(c: ^Console, s: State) {
+	c.cpu, c.tia, c.riot, c.cart.live, c.data_bus, c.cycles = s.cpu, s.tia, s.riot, s.cart, s.data_bus, s.cycles
+	c.audio_count = 0
+}
+
 // Runs whole instructions until `lines` scanlines have gone by.
 run_lines :: proc(c: ^Console, lines: int) {
-	target := c.tia.total_lines + lines
-	for c.tia.total_lines < target {
+	c.tia.total_lines = 0 // from zero each time: a saved machine could run long enough to overflow a 32-bit count
+	for c.tia.total_lines < lines {
 		cpu_step(c)
 	}
 }

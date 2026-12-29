@@ -13,6 +13,10 @@ region: vcs.Region
 region_forced: bool
 owed_lines: f64
 shown: int
+saved: struct {
+	version: u32,
+	state:   vcs.State,
+}
 
 main :: proc() {
 	vcs.palette_init()
@@ -55,6 +59,33 @@ platform_power :: proc "c" () {
 		vcs.power_on(&console)
 	}
 	pixels = {}
+}
+
+// The machine's state as bytes, for the page to keep. platform_save fills them in; the page may instead write old
+// ones there and call platform_restore, with the same cartridge in.
+@(export) platform_state_ptr :: proc "c" () -> rawptr {return &saved}
+@(export) platform_state_size :: proc "c" () -> i32 {return size_of(saved)}
+
+@(export)
+platform_save :: proc "c" () {
+	context = {}
+	saved.version = vcs.STATE_VERSION
+	saved.state = vcs.save_state(&console)
+}
+
+// False, with nothing changed, when another version of the emulator made it.
+@(export)
+platform_restore :: proc "c" () -> bool {
+	context = {}
+	if saved.version != vcs.STATE_VERSION {return false}
+	vcs.load_state(&console, saved.state)
+	// The state has no picture in it. Run on to draw one, then go back.
+	vcs.run_lines(&console, 312 * 3)
+	vcs.render(&console, pixels[:], region, false)
+	vcs.load_state(&console, saved.state)
+	shown = console.frames
+	owed_lines = 0
+	return true
 }
 
 // -1 picks by counting scanlines.
